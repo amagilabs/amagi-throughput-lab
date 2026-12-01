@@ -4,4 +4,4 @@ Based on llama-throughput-lab by Alex Ziskind (MIT),
 github.com/alexziskind1/llama-throughput-lab.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

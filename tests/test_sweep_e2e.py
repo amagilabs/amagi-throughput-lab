@@ -113,17 +113,27 @@ def test_cli_sweep_then_recommend_and_report(tmp_path, fake_cmd, capsys):
 
 
 def test_cool_to_waits_before_each_cell(tmp_path, fake_cmd):
+    # The fake GPU stays hot until the sweep says it is waiting. A timed cooldown raced the
+    # server start-up and failed on a busy machine.
     smi = tmp_path / "cooling.py"
-    smi.write_text("import sys, time\n"
+    cooled = tmp_path / "cooled"
+    smi.write_text("import os, sys, time\n"
                    "if any(a.startswith('--query-gpu=name') for a in sys.argv): sys.exit(0)\n"
-                   "t0 = time.time()\n"
                    "while True:\n"
-                   "    temp = 75 if time.time() - t0 < 2.0 else 45\n"
+                   f"    temp = 45 if os.path.exists({str(cooled)!r}) else 75\n"
                    "    print(f'0, 250.0, {temp}, 8000', flush=True); time.sleep(0.05)\n",
                    encoding="utf-8")
     lines = []
+
+    def log(line):
+        lines.append(line)
+        if "cooling: GPU at" in line:
+            cooled.touch()
+
     c = cfg(tmp_path, fake_cmd, parallel=[4], concurrency=[1, 4],
             power_cmd=[sys.executable, str(smi)], cool_to_c=50, cool_timeout_s=30)
-    rows, _ = Sweep(c, log=lines.append).run()
+    rows, _ = Sweep(c, log=log).run()
     assert [r["status"] for r in rows] == ["ok", "ok"]
-    assert any("cooling: GPU at 75 C, waiting for 50 C" in line for line in lines)
+    waits = [line for line in lines if "cooling: GPU at 75 C, waiting for 50 C" in line]
+    assert len(waits) == 1  # the first cell waits; the second starts already cool
+    assert not any("cooling: still" in line for line in lines)
